@@ -6,3 +6,5 @@ logs/
 speech_queue.txt
 .env
 speech_status.json
+aipi_state.json
+aipi_state.json.tmp

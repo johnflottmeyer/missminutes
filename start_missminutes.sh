@@ -137,6 +137,30 @@ fi
 
 
 # ============================================================
+# 4. START AIPI USB WATCHER
+# ============================================================
+# Reads AIPI's state over USB (needs AIPI plugged into the Pi and
+# running firmware that logs, such as Doomed316's build). Harmless
+# if AIPI isn't plugged in - it just keeps waiting for it.
+
+if pgrep -f "aipi_serial.py" > /dev/null
+then
+
+    echo "[OK] AIPI USB watcher already running"
+
+else
+
+    echo "[START] AIPI USB watcher"
+
+    cd "$PROJECT_DIR" || exit 1
+
+    nohup "$SYSTEM_PYTHON" "$PROJECT_DIR/aipi_serial.py" \
+        > "$LOG_DIR/aipi_serial.log" 2>&1 &
+
+fi
+
+
+# ============================================================
 # STATUS
 # ============================================================
 
@@ -156,4 +180,5 @@ echo ""
 echo "  pygame.log"
 echo "  mcp.log"
 echo "  ngrok.log"
+echo "  aipi_serial.log"
 echo ""

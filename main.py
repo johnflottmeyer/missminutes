@@ -349,6 +349,48 @@ LISTEN_WINDOW = 20.0
 AIPI_START_DELAY = 1.5
 AIPI_WORDS_PER_SEC = 2.6
 
+# REAL AIPI STATE: when AIPI is plugged into the Pi's USB and
+# aipi_serial.py is running, it writes AIPI's actual state (idle,
+# listening, speaking) to aipi_state.json. The light then follows
+# that instead of the estimate above. If the file is missing or
+# stale (aipi_serial.py not running), the estimate is used.
+AIPI_STATE_FILE = os.path.join(BASE_DIR, "aipi_state.json")
+AIPI_STATE_MAX_AGE = 3.0
+WAKE_HINT = "say Hi ESP or press button"
+
+_aipi_state_cache = {"read_at": 0.0, "data": None}
+
+
+def read_aipi_state():
+    """
+    AIPI's live state from aipi_serial.py, or None if it isn't
+    available. Re-read at most 4 times a second.
+    """
+
+    now = time.time()
+
+    if now - _aipi_state_cache["read_at"] >= 0.25:
+
+        _aipi_state_cache["read_at"] = now
+
+        try:
+            with open(AIPI_STATE_FILE) as file:
+                _aipi_state_cache["data"] = json.load(file)
+        except Exception:
+            _aipi_state_cache["data"] = None
+
+    data = _aipi_state_cache["data"]
+
+    if (
+        not data
+        or not data.get("connected")
+        or not data.get("state")
+        or now - (data.get("updated_at") or 0) > AIPI_STATE_MAX_AGE
+    ):
+        return None
+
+    return data
+
 timing_lock = threading.Lock()
 
 timing = {
@@ -1730,12 +1772,36 @@ def draw_timing():
         voice_wait = timing["voice_wait"]
         aipi_talk_until = timing["aipi_talk_until"]
 
+    aipi = read_aipi_state()
+
     if speaking:
         status = "Speaking"
         light = TALK_RED
     elif arrived and (not done or arrived > done):
         status = f"Getting voice {now - arrived:.1f}s"
         light = TALK_RED
+    elif aipi:
+        aipi_state = aipi["state"]
+        since = now - (aipi.get("state_since") or now)
+        if aipi_state == "speaking":
+            # AIPI says "speaking" from the moment it has heard you
+            # until it's done - including while it thinks and while
+            # it waits on Miss Minutes.
+            said_at = aipi.get("said_at") or 0
+            if said_at >= (aipi.get("state_since") or 0):
+                status = f"AIPI talking {since:.0f}s"
+            else:
+                status = f"AIPI thinking {since:.1f}s"
+            light = TALK_RED
+        elif aipi_state == "listening":
+            status = f"Your turn {since:.0f}s"
+            light = TALK_GREEN
+        elif aipi_state == "idle":
+            status = f"Standby - {WAKE_HINT}"
+            light = TALK_YELLOW
+        else:
+            status = f"AIPI {aipi_state}"
+            light = TALK_YELLOW
     elif aipi_talk_until and done and now < aipi_talk_until:
         status = f"AIPI talking {aipi_talk_until - now:.0f}s"
         light = TALK_RED
@@ -1743,7 +1809,7 @@ def draw_timing():
         status = f"Your turn {now - max(done, aipi_talk_until or 0):.0f}s"
         light = TALK_GREEN
     else:
-        status = "Standby - wake word or button"
+        status = f"Standby - {WAKE_HINT}"
         light = TALK_YELLOW
 
     pygame.draw.circle(
