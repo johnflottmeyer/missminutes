@@ -14,6 +14,8 @@ semitone.
 """
 
 import os
+import re
+import ast
 import sys
 import time
 import tempfile
@@ -23,6 +25,46 @@ PIPER_DIR = os.path.expanduser("~/piper")
 VOICE = "en_US-amy-low"
 
 PITCH = None
+
+
+def load_pronunciations():
+    """
+    Reads the PRONUNCIATIONS dict out of main.py (without running
+    main.py), so this preview says words the way she will.
+    """
+
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")
+
+    try:
+        tree = ast.parse(open(path).read())
+    except Exception:
+        return {}
+
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and getattr(node.targets[0], "id", None) == "PRONUNCIATIONS"
+        ):
+            return ast.literal_eval(node.value)
+
+    return {}
+
+
+PRONUNCIATIONS = load_pronunciations()
+
+
+def apply_pronunciations(text):
+
+    if not PRONUNCIATIONS:
+        return text
+
+    pattern = re.compile(
+        r"\b(" + "|".join(re.escape(w) for w in PRONUNCIATIONS) + r")\b",
+        re.IGNORECASE
+    )
+
+    return pattern.sub(lambda m: PRONUNCIATIONS[m.group(0).lower()], text)
+
 
 args = sys.argv[1:]
 
@@ -46,6 +88,8 @@ env["LD_LIBRARY_PATH"] = PIPER_DIR + ":" + env.get("LD_LIBRARY_PATH", "")
 
 for text in args:
 
+    spoken = apply_pronunciations(text)
+
     out = os.path.join(tempfile.gettempdir(), "tts_test.wav")
 
     start = time.monotonic()
@@ -53,7 +97,7 @@ for text in args:
     subprocess.run(
         [os.path.join(PIPER_DIR, "piper"), "--model", model,
          "--output_file", out],
-        input=text.encode(),
+        input=spoken.encode(),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         cwd=PIPER_DIR,
@@ -65,6 +109,7 @@ for text in args:
 
     print(
         f"{VOICE}{' pitch ' + PITCH if PITCH else ''}: {text!r} "
+        f"{'(as ' + repr(spoken) + ') ' if spoken != text else ''}"
         f"({took:.2f}s incl. model load)",
         flush=True
     )
