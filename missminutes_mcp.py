@@ -434,6 +434,20 @@ VALID_EMOTIONS = {
     "sad"
 }
 
+# Near-miss emotions AIPI sometimes sends, mapped to the closest of
+# the four she has, so her expression still fits.
+EMOTION_ALIASES = {
+    "sassy": "happy", "playful": "happy", "excited": "happy",
+    "cheerful": "happy", "amused": "happy", "joyful": "happy",
+    "warm": "happy", "friendly": "happy", "mischievous": "happy",
+    "curious": "neutral", "calm": "neutral", "thoughtful": "neutral",
+    "sarcastic": "neutral", "confused": "neutral",
+    "frustrated": "angry", "annoyed": "angry", "firm": "angry",
+    "irritated": "angry", "mad": "angry",
+    "sympathetic": "sad", "sorry": "sad", "disappointed": "sad",
+    "upset": "sad", "unhappy": "sad",
+}
+
 DEFAULT_EMOTION = "neutral"
 
 
@@ -587,8 +601,7 @@ async def receive_text(
     spoken.
 
     This call returns only after Miss Minutes has finished saying the
-    reply aloud. Afterwards your own reply must be only: ...
-    Nothing else - she has already said it.
+    reply aloud.
 
     Put only your own reply in `text`, never the user's words.
 
@@ -623,6 +636,8 @@ async def receive_text(
         )
 
     clean_emotion = (emotion or "").strip().lower()
+
+    clean_emotion = EMOTION_ALIASES.get(clean_emotion, clean_emotion)
 
     if clean_emotion not in VALID_EMOTIONS:
 
@@ -773,14 +788,11 @@ async def receive_text(
         return (
             "Miss Minutes said only the first part - your reply was "
             "too long. Keep every future reply to ONE short sentence. "
-            "Do not resend the rest. Your own reply now must be only: "
-            "... - then wait for the user."
+            "Do not resend the rest."
         )
 
     return (
-        "Miss Minutes has finished saying your reply aloud. Your own "
-        "reply now must be only: ... - nothing else. Then wait for "
-        "the user to speak."
+        "Miss Minutes has finished saying your reply aloud."
     )
 
 
