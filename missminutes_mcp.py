@@ -469,6 +469,10 @@ DEFAULT_EMOTION = "neutral"
 MAX_SPEECH_SENTENCES = 1
 MAX_SPEECH_CHARS = 140
 
+# A reply this short (in characters) is kept whole even if it's two
+# little sentences - "Why, thank you! You're too kind." isn't rambling.
+SHORT_REPLY_CHARS = 70
+
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
 
 
@@ -477,6 +481,9 @@ def _limit_length(text: str) -> str:
     Returns text cut down to the configured sentence/character
     limits, ending on a sentence boundary wherever possible.
     """
+
+    if len(text) <= SHORT_REPLY_CHARS:
+        return text
 
     sentences = []
 
@@ -786,13 +793,15 @@ async def receive_text(
         # it tends to self-correct on the next turn. The second
         # sentence stops it from "helpfully" sending the rest.
         return (
-            "Miss Minutes said only the first part - your reply was "
-            "too long. Keep every future reply to ONE short sentence. "
-            "Do not resend the rest."
+            f"Your reply was too long, so Miss Minutes said only: "
+            f"\"{clean_text}\" - give the user exactly that, word for "
+            "word, and nothing more. Do not resend the rest. Keep every "
+            "future reply to ONE short sentence."
         )
 
     return (
-        "Miss Minutes has finished saying your reply aloud."
+        f"Miss Minutes said: \"{clean_text}\" - give the user "
+        "exactly that, word for word."
     )
 
 
