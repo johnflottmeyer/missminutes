@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import difflib
 import fcntl
 import logging
 import threading
@@ -236,6 +237,71 @@ def _probably_echo():
 
 
 # ==========================
+# ECHO MATCH (WHAT AIPI HEARD vs WHAT SHE SAID)
+# ==========================
+# The timer above can't catch every echo: AIPI hears her, thinks,
+# and replies, and that can take longer than the guard window. So
+# receive_text also asks AIPI for `heard` - the words it thinks the
+# user just said. If those words mostly match something Miss Minutes
+# said in the last ECHO_MATCH_SECONDS, AIPI was hearing her, and the
+# reply is dropped no matter how late it arrives. A real user saying
+# something new won't match, so it gets through right away.
+#
+# ECHO_MATCH_THRESHOLD: share of the heard words (0-1) that must also
+# appear in one of her recent lines. Lower catches more garbled
+# echoes; raise it if real replies get dropped. 0 turns this off.
+
+ECHO_MATCH_SECONDS = 45
+ECHO_MATCH_THRESHOLD = 0.6
+
+# (time queued, line) for everything she was sent to say recently.
+_spoken_history = []
+
+
+def _words(text):
+
+    return re.findall(r"[a-z0-9']+", (text or "").lower())
+
+
+def _matches_her_own_words(heard):
+    """
+    Returns the recent line of hers that `heard` matches, or None.
+    """
+
+    if ECHO_MATCH_THRESHOLD <= 0:
+        return None
+
+    heard_words = _words(heard)
+
+    # Too short to judge ("yes", "okay") - don't risk dropping it.
+    if len(heard_words) < 3:
+        return None
+
+    cutoff = time.time() - ECHO_MATCH_SECONDS
+
+    with _state_lock:
+        recent = [line for when, line in _spoken_history if when >= cutoff]
+
+    for line in reversed(recent):
+
+        line_words = _words(line)
+
+        if not line_words:
+            continue
+
+        line_set = set(line_words)
+
+        overlap = sum(1 for word in heard_words if word in line_set) / len(heard_words)
+
+        order = difflib.SequenceMatcher(None, heard_words, line_words).ratio()
+
+        if max(overlap, order) >= ECHO_MATCH_THRESHOLD:
+            return line
+
+    return None
+
+
+# ==========================
 # LATEST TEXT STATE
 # ==========================
 # Protected by _state_lock. Two fields must always be updated
@@ -452,7 +518,11 @@ def _limit_length(text: str) -> str:
 # ==========================
 
 @mcp.tool()
-def receive_text(text: str, emotion: str = DEFAULT_EMOTION) -> str:
+def receive_text(
+    text: str,
+    emotion: str = DEFAULT_EMOTION,
+    heard: str = ""
+) -> str:
     """
     ALWAYS call this tool with your full reply, on EVERY turn, so
     Miss Minutes speaks it aloud. Every response you give must go
@@ -463,8 +533,12 @@ def receive_text(text: str, emotion: str = DEFAULT_EMOTION) -> str:
     and conversational - no lists, no long explanations. Anything
     past two sentences is cut off and never spoken.
 
-    Send only your own reply, never the user's words or a
-    transcript of what you heard.
+    Put only your own reply in `text`, never the user's words.
+
+    heard: ALWAYS fill this with the exact words you just heard the
+    user say (your transcript of their speech), word for word. It is
+    used to tell the real user apart from Miss Minutes' own voice
+    coming back through your microphone.
 
     emotion must be one of: neutral, happy, angry, sad.
     Invalid or missing values fall back to neutral rather than
@@ -536,6 +610,28 @@ def receive_text(text: str, emotion: str = DEFAULT_EMOTION) -> str:
         )
 
     # ==========================
+    # IGNORE REPLIES TO HER OWN VOICE
+    # ==========================
+
+    echoed_line = _matches_her_own_words(heard)
+
+    if echoed_line:
+
+        logger.info(
+            "Echo match: AIPI heard %r, which is Miss Minutes' own "
+            "line %r - ignored reply: %s",
+            heard,
+            echoed_line,
+            clean_text
+        )
+
+        return (
+            "Skipped: what you heard was Miss Minutes repeating her "
+            "own words through the speaker, not the user. Do not "
+            "resend this. Wait for the user to speak."
+        )
+
+    # ==========================
     # IGNORE EXACT BACK-TO-BACK DUPLICATES
     # ==========================
     # Only blocks true immediate repeats (last N), not the same
@@ -561,16 +657,25 @@ def receive_text(text: str, emotion: str = DEFAULT_EMOTION) -> str:
 
         _recent_texts.append(clean_text)
 
+        _spoken_history.append((time.time(), clean_text))
+
+        while (
+            _spoken_history
+            and _spoken_history[0][0] < time.time() - ECHO_MATCH_SECONDS
+        ):
+            _spoken_history.pop(0)
+
         if len(_recent_texts) > _RECENT_TEXTS_MAX:
             _recent_texts.pop(0)
 
         new_id = latest_text["id"]
 
     logger.info(
-        "AIPI TEXT #%d [%s]: %s",
+        "AIPI TEXT #%d [%s]: %s  (heard: %r)",
         new_id,
         clean_emotion,
-        clean_text
+        clean_text,
+        heard
     )
 
     # ==========================
