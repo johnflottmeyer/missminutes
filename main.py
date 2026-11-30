@@ -337,6 +337,18 @@ TALK_YELLOW = (235, 190, 30)
 TALK_LIGHT_RADIUS = 9
 LISTEN_WINDOW = 20.0
 
+# After she finishes, AIPI reads the same line in its own voice, and
+# it isn't listening while it does. The Pi can't hear AIPI, so it
+# estimates how long that takes from the number of words and keeps
+# the light red ("AIPI talking") until then.
+#   AIPI_START_DELAY: seconds before AIPI starts speaking
+#   AIPI_WORDS_PER_SEC: how fast AIPI talks
+# If green still comes on while AIPI talks, raise the delay or lower
+# the speed; if it comes on late, do the opposite. Set
+# AIPI_WORDS_PER_SEC = 0 if AIPI no longer speaks out loud.
+AIPI_START_DELAY = 1.5
+AIPI_WORDS_PER_SEC = 2.6
+
 timing_lock = threading.Lock()
 
 timing = {
@@ -344,6 +356,7 @@ timing = {
     "reply_done": None,       # time.time() she finished the last reply
     "aipi_wait": None,        # last turn: done -> next reply arrived
     "voice_wait": None,       # last turn: arrived -> first audio ready
+    "aipi_talk_until": None,  # estimated time AIPI finishes its copy
 }
 
 
@@ -1146,7 +1159,7 @@ def synth_worker():
 
         # Marks the end of this reply for play_worker, which reports
         # it once everything before it has actually been played.
-        play_queue.put(("REPLY_DONE", reply_id))
+        play_queue.put(("REPLY_DONE", reply_id, len(text.split())))
 
         audio_queue.task_done()
 
@@ -1178,7 +1191,17 @@ def play_worker():
             last_finished_reply = item[1]
 
             with timing_lock:
+
                 timing["reply_done"] = time.time()
+
+                if AIPI_WORDS_PER_SEC > 0:
+                    timing["aipi_talk_until"] = (
+                        timing["reply_done"]
+                        + AIPI_START_DELAY
+                        + item[2] / AIPI_WORDS_PER_SEC
+                    )
+                else:
+                    timing["aipi_talk_until"] = None
 
             write_speech_status(False)
 
@@ -1705,6 +1728,7 @@ def draw_timing():
         done = timing["reply_done"]
         aipi_wait = timing["aipi_wait"]
         voice_wait = timing["voice_wait"]
+        aipi_talk_until = timing["aipi_talk_until"]
 
     if speaking:
         status = "Speaking"
@@ -1712,8 +1736,11 @@ def draw_timing():
     elif arrived and (not done or arrived > done):
         status = f"Getting voice {now - arrived:.1f}s"
         light = TALK_RED
-    elif done and now - done < LISTEN_WINDOW:
-        status = f"Your turn {now - done:.0f}s"
+    elif aipi_talk_until and done and now < aipi_talk_until:
+        status = f"AIPI talking {aipi_talk_until - now:.0f}s"
+        light = TALK_RED
+    elif done and now - max(done, aipi_talk_until or 0) < LISTEN_WINDOW:
+        status = f"Your turn {now - max(done, aipi_talk_until or 0):.0f}s"
         light = TALK_GREEN
     else:
         status = "Standby - wake word or button"
