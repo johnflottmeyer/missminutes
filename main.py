@@ -108,6 +108,14 @@ PIPER_VOICE = os.path.join(
 
 PIPER_LENGTH_SCALE = 1.0
 
+# PIPER_NOISE_SCALE: how much her tone rises and falls. Piper's
+# default is 0.667; higher (0.8-0.9) is more sing-song and lively,
+# too high gets wobbly.
+# PIPER_NOISE_W: how much her rhythm varies - some words stretched,
+# others clipped. Default 0.8; 1.0-1.2 gives more of a lilt.
+PIPER_NOISE_SCALE = 0.667
+PIPER_NOISE_W = 0.8
+
 # Longest we'll wait for Piper to produce one sentence before giving
 # up on it, restarting it, and using pico2wave for that sentence.
 PIPER_TIMEOUT = 30.0
@@ -625,6 +633,8 @@ class PiperEngine:
                 "--model", PIPER_VOICE,
                 "--output_dir", self.out_dir,
                 "--length_scale", str(PIPER_LENGTH_SCALE),
+                "--noise_scale", str(PIPER_NOISE_SCALE),
+                "--noise_w", str(PIPER_NOISE_W),
                 "--sentence_silence", "0"
             ],
             stdin=subprocess.PIPE,

@@ -4,13 +4,15 @@ Try spellings (or voices) out loud without starting Miss Minutes.
     python3 tts_test.py peachy peetchee "peach-ee"
     python3 tts_test.py --voice en_US-hfc_female-medium "Well, aren't you just peachy!"
     python3 tts_test.py --pitch 200 "Howdy, sugar!"
+    python3 tts_test.py --tone 0.85 --rhythm 1.1 "Well, I'll be!"
 
 Each argument is spoken in turn, with the time Piper took, so you can
 hear which spelling comes out right and add it to PRONUNCIATIONS in
 main.py. --voice takes a file name in ~/piper/voices (no .onnx).
 --pitch raises (or with a minus, lowers) her pitch in cents, through
 sox, the same as ["pitch", "200"] in PIPER_SOX_EFFECTS. 100 = one
-semitone.
+semitone. --tone and --rhythm try PIPER_NOISE_SCALE and PIPER_NOISE_W
+(how sing-song she sounds) and --speed tries PIPER_LENGTH_SCALE.
 """
 
 import os
@@ -25,6 +27,9 @@ PIPER_DIR = os.path.expanduser("~/piper")
 VOICE = "en_US-amy-low"
 
 PITCH = None
+EXTRA = []
+FLAGS = {"--tone": "--noise_scale", "--rhythm": "--noise_w",
+         "--speed": "--length_scale"}
 
 
 def load_pronunciations():
@@ -68,12 +73,14 @@ def apply_pronunciations(text):
 
 args = sys.argv[1:]
 
-while len(args) >= 2 and args[0] in ("--voice", "--pitch"):
+while len(args) >= 2 and args[0] in ("--voice", "--pitch", *FLAGS):
 
     if args[0] == "--voice":
         VOICE = args[1]
-    else:
+    elif args[0] == "--pitch":
         PITCH = args[1]
+    else:
+        EXTRA += [FLAGS[args[0]], args[1]]
 
     args = args[2:]
 
@@ -96,7 +103,7 @@ for text in args:
 
     subprocess.run(
         [os.path.join(PIPER_DIR, "piper"), "--model", model,
-         "--output_file", out],
+         "--output_file", out, *EXTRA],
         input=spoken.encode(),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
