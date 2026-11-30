@@ -328,11 +328,12 @@ TIMING_COLOR = (140, 140, 140)
 # Talk light: a colored dot so you know when to chime in.
 #   red   - she's talking (or about to) - wait
 #   green - she's done, AIPI should be listening - your turn
-#   gray  - quiet for LISTEN_WINDOW seconds; AIPI has probably ended
-#           the conversation, so wake it before talking
+#   yellow - standby: quiet for LISTEN_WINDOW seconds, so AIPI has
+#            probably ended the conversation - say the wake word or
+#            press its button before talking
 TALK_RED = (220, 40, 40)
 TALK_GREEN = (40, 200, 70)
-TALK_GRAY = (90, 90, 90)
+TALK_YELLOW = (235, 190, 30)
 TALK_LIGHT_RADIUS = 9
 LISTEN_WINDOW = 20.0
 
@@ -1715,8 +1716,8 @@ def draw_timing():
         status = f"Your turn {now - done:.0f}s"
         light = TALK_GREEN
     else:
-        status = "Wake AIPI to talk"
-        light = TALK_GRAY
+        status = "Standby - wake word or button"
+        light = TALK_YELLOW
 
     pygame.draw.circle(
         canvas,
