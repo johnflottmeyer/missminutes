@@ -305,6 +305,37 @@ subtitle_font = pygame.font.Font(
 
 
 # ==========================
+# TIMING OVERLAY
+# ==========================
+# Small readout at the top of the screen showing where the time goes
+# in each back-and-forth with AIPI:
+#   - "Speaking"              she's talking
+#   - "Waiting on AIPI 3.2s"  she's done; AIPI is listening to you,
+#                             thinking, or talking - counts up until
+#                             the next reply reaches the Pi
+#   - "Getting voice 0.6s"    reply arrived; Piper is making audio
+# and underneath, the last turn's totals:
+#   "AIPI 6.1s | voice 0.9s" = time from her finishing to the next
+#   reply arriving, and from that reply arriving to her first word.
+# Set SHOW_TIMING = False to hide it.
+
+SHOW_TIMING = True
+
+timing_font = pygame.font.Font(None, 18)
+
+TIMING_COLOR = (140, 140, 140)
+
+timing_lock = threading.Lock()
+
+timing = {
+    "reply_arrived": None,    # time.time() the latest reply reached the Pi
+    "reply_done": None,       # time.time() she finished the last reply
+    "aipi_wait": None,        # last turn: done -> next reply arrived
+    "voice_wait": None,       # last turn: arrived -> first audio ready
+}
+
+
+# ==========================
 # CHARACTER STATE
 # ==========================
 
@@ -1070,6 +1101,11 @@ def synth_worker():
                             flush=True
                         )
 
+                    with timing_lock:
+                        timing["voice_wait"] = time.time() - (
+                            sent_at or reply_start_wall
+                        )
+
                     first_chunk = False
 
                 play_queue.put(
@@ -1128,6 +1164,9 @@ def play_worker():
         if item[0] == "REPLY_DONE":
 
             last_finished_reply = item[1]
+
+            with timing_lock:
+                timing["reply_done"] = time.time()
 
             write_speech_status(False)
 
@@ -1262,6 +1301,17 @@ def queue_speech(text, sent_at=None, reply_id=None):
         text
     )
 
+
+    arrived = sent_at or time.time()
+
+    with timing_lock:
+
+        timing["reply_arrived"] = arrived
+
+        if timing["reply_done"]:
+            timing["aipi_wait"] = max(0.0, arrived - timing["reply_done"])
+
+        timing["voice_wait"] = None
 
     audio_queue.put(
         (text, sent_at, reply_id)
@@ -1625,6 +1675,53 @@ def draw_subtitles():
 
 
 # ==========================
+# DRAW TIMING OVERLAY
+# ==========================
+
+def draw_timing():
+
+    if not SHOW_TIMING:
+        return
+
+    now = time.time()
+
+    with speech_state_lock:
+        speaking = audio_speaking
+
+    with timing_lock:
+        arrived = timing["reply_arrived"]
+        done = timing["reply_done"]
+        aipi_wait = timing["aipi_wait"]
+        voice_wait = timing["voice_wait"]
+
+    if speaking:
+        status = "Speaking"
+    elif arrived and (not done or arrived > done):
+        status = f"Getting voice {now - arrived:.1f}s"
+    elif done:
+        status = f"Waiting on AIPI {now - done:.0f}s"
+    else:
+        status = "Waiting on AIPI"
+
+    lines = [status]
+
+    if aipi_wait is not None or voice_wait is not None:
+        parts = []
+        if aipi_wait is not None:
+            parts.append(f"AIPI {aipi_wait:.1f}s")
+        if voice_wait is not None:
+            parts.append(f"voice {voice_wait:.1f}s")
+        lines.append(" | ".join(parts))
+
+    for index, line in enumerate(lines):
+        surface = timing_font.render(line, True, TIMING_COLOR)
+        rect = surface.get_rect()
+        rect.centerx = CANVAS_WIDTH // 2
+        rect.y = 6 + index * 15
+        canvas.blit(surface, rect)
+
+
+# ==========================
 # TEST SPEECH
 # ==========================
 
@@ -1762,6 +1859,8 @@ def draw_frame(dt):
     # ==========================
 
     draw_subtitles()
+
+    draw_timing()
 
 
     # ==========================
