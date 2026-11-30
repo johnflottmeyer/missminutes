@@ -1,0 +1,58 @@
+"""
+Try spellings (or voices) out loud without starting Miss Minutes.
+
+    python3 tts_test.py peachy peetchee "peach-ee"
+    python3 tts_test.py --voice en_US-hfc_female-medium "Well, aren't you just peachy!"
+
+Each argument is spoken in turn, with the time Piper took, so you can
+hear which spelling comes out right and add it to PRONUNCIATIONS in
+main.py. --voice takes a file name in ~/piper/voices (no .onnx).
+"""
+
+import os
+import sys
+import time
+import tempfile
+import subprocess
+
+PIPER_DIR = os.path.expanduser("~/piper")
+VOICE = "en_US-amy-low"
+
+args = sys.argv[1:]
+
+if len(args) >= 2 and args[0] == "--voice":
+    VOICE = args[1]
+    args = args[2:]
+
+if not args:
+    print(__doc__)
+    sys.exit(1)
+
+model = os.path.join(PIPER_DIR, "voices", VOICE + ".onnx")
+
+env = dict(os.environ)
+env["LD_LIBRARY_PATH"] = PIPER_DIR + ":" + env.get("LD_LIBRARY_PATH", "")
+
+for text in args:
+
+    out = os.path.join(tempfile.gettempdir(), "tts_test.wav")
+
+    start = time.monotonic()
+
+    subprocess.run(
+        [os.path.join(PIPER_DIR, "piper"), "--model", model,
+         "--output_file", out],
+        input=text.encode(),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=PIPER_DIR,
+        env=env,
+        check=True
+    )
+
+    took = time.monotonic() - start
+
+    print(f"{VOICE}: {text!r} ({took:.2f}s incl. model load)", flush=True)
+
+    subprocess.run(["aplay", "-q", out])
+    time.sleep(0.4)

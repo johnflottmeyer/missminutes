@@ -117,6 +117,43 @@ PIPER_TIMEOUT = 30.0
 #   ["highpass", "300", "lowpass", "3500"]
 PIPER_SOX_EFFECTS = []
 
+# ==========================
+# PRONUNCIATION FIXES
+# ==========================
+# Words the voice gets wrong, respelled so it says them right. Only
+# the audio uses these - subtitles and lip-sync keep the real word.
+# Matching is whole-word and case-insensitive. Find a spelling that
+# works with:  python3 tts_test.py peachy peetchee "peach-ee"
+PRONUNCIATIONS = {
+    "peachy": "peetchee",
+}
+
+_PRONUNCIATION_RE = (
+    re.compile(
+        r"\b(" + "|".join(
+            re.escape(word) for word in sorted(PRONUNCIATIONS, key=len, reverse=True)
+        ) + r")\b",
+        re.IGNORECASE
+    )
+    if PRONUNCIATIONS else None
+)
+
+
+def apply_pronunciations(text):
+
+    if not _PRONUNCIATION_RE:
+        return text
+
+    return _PRONUNCIATION_RE.sub(
+        lambda match: PRONUNCIATIONS[match.group(0).lower()],
+        text
+    )
+
+# Replies (well, their clips) she's already said are kept here so a
+# repeat like "Well, howdy!" plays instantly instead of waiting on
+# Piper again. Each entry is a few hundred KB; 0 turns it off.
+TTS_CACHE_SIZE = 40
+
 # Sentence fragments shorter than this (characters) are joined to the
 # next one, so "Oh!" or "Well," don't become their own clip with a
 # gap after them.
@@ -158,7 +195,7 @@ SOX_EFFECTS = [
     "lowpass", "3500"
 ]
 
-SPEECH_CHECK_INTERVAL = 0.10
+SPEECH_CHECK_INTERVAL = 0.05
 
 # Print average FPS to the console once a second. Pure diagnostic -
 # on a Pi 3B this is the fastest way to tell whether roughness is a
@@ -837,12 +874,7 @@ def split_into_chunks(text):
     return chunks
 
 
-def synthesize_wav(text):
-    """
-    Generate a WAV for `text` using whichever engine TTS_ENGINE
-    selects. Returns raw WAV bytes, or raises on failure (callers
-    already wrap this in a try/except).
-    """
+def _synthesize_uncached(text):
 
     if TTS_ENGINE == "piper":
         return _synthesize_piper(text)
@@ -851,6 +883,39 @@ def synthesize_wav(text):
         return _synthesize_pico2wave(text)
 
     return _synthesize_espeak_ng(text)
+
+
+_tts_cache = {}
+
+
+def synthesize_wav(text):
+    """
+    Generate a WAV for `text` using whichever engine TTS_ENGINE
+    selects. Returns raw WAV bytes, or raises on failure (callers
+    already wrap this in a try/except). Pronunciation fixes are
+    applied here, and recent clips come from _tts_cache.
+    """
+
+    spoken = apply_pronunciations(text)
+
+    key = (TTS_ENGINE, spoken.strip().lower())
+
+    cached = _tts_cache.pop(key, None)
+
+    if cached is not None:
+        _tts_cache[key] = cached  # move to newest
+        return cached
+
+    wav_bytes = _synthesize_uncached(spoken)
+
+    if TTS_CACHE_SIZE > 0:
+
+        _tts_cache[key] = wav_bytes
+
+        while len(_tts_cache) > TTS_CACHE_SIZE:
+            _tts_cache.pop(next(iter(_tts_cache)))
+
+    return wav_bytes
 
 
 # ==========================
@@ -903,6 +968,15 @@ def synth_worker():
             break
 
 
+        # Normal entries are (text, sent_at) - sent_at is the
+        # time.time() the MCP server got the reply, so the log can
+        # show the whole wait, not just Piper's part of it.
+        sent_at = None
+
+        if isinstance(text, tuple):
+            text, sent_at = text
+
+
         print(
             "Speaking:",
             text,
@@ -916,6 +990,7 @@ def synth_worker():
 
 
         reply_start = time.monotonic()
+        reply_start_wall = time.time()
         first_chunk = True
 
 
@@ -965,6 +1040,16 @@ def synth_worker():
                         "after reply arrived",
                         flush=True
                     )
+
+                    if sent_at:
+
+                        print(
+                            "LATENCY: "
+                            f"{time.time() - sent_at:.2f}s from MCP "
+                            f"to first audio ({reply_start_wall - sent_at:.2f}s "
+                            "of that was waiting in the queue)",
+                            flush=True
+                        )
 
                     first_chunk = False
 
@@ -1126,7 +1211,7 @@ play_thread.start()
 # ADD SPEECH
 # ==========================
 
-def queue_speech(text):
+def queue_speech(text, sent_at=None):
 
     if not text:
         return
@@ -1145,7 +1230,7 @@ def queue_speech(text):
 
 
     audio_queue.put(
-        text
+        (text, sent_at)
     )
 
 
@@ -1219,6 +1304,7 @@ def load_speech_queue(dt):
 
             text = None
             emotion = None
+            sent_at = None
 
             try:
 
@@ -1230,6 +1316,7 @@ def load_speech_queue(dt):
 
                     text = parsed.get("text")
                     emotion = parsed.get("emotion")
+                    sent_at = parsed.get("sent_at")
 
                 elif isinstance(parsed, str):
 
@@ -1250,7 +1337,8 @@ def load_speech_queue(dt):
                     )
 
                 queue_speech(
-                    text
+                    text,
+                    sent_at
                 )
 
 

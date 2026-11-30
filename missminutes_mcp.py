@@ -325,7 +325,8 @@ def _write_to_queue(text: str, emotion: str) -> bool:
 
         entry = {
             "text": text,
-            "emotion": emotion
+            "emotion": emotion,
+            "sent_at": time.time()
         }
 
         with open(
