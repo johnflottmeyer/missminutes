@@ -103,7 +103,7 @@ PIPER_BIN = os.path.join(PIPER_DIR, "piper")
 PIPER_VOICE = os.path.join(
     PIPER_DIR,
     "voices",
-    "en_US-hfc_female-medium.onnx"
+    "en_US-amy-low.onnx"
 )
 
 PIPER_LENGTH_SCALE = 1.0

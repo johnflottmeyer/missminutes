@@ -200,7 +200,7 @@ SPEECH_QUEUE_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
 # if loops still slip through; lower it if your real replies get
 # dropped. 0 turns the guard off.
 
-ECHO_GUARD_SECONDS = 2.5
+ECHO_GUARD_SECONDS = 0.75
 
 SPEECH_STATUS_FILE = os.path.join(
     BASE_DIR,
