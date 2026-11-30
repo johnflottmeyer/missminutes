@@ -587,7 +587,8 @@ async def receive_text(
     spoken.
 
     This call returns only after Miss Minutes has finished saying the
-    reply aloud. Do not speak or repeat the reply yourself.
+    reply aloud. Afterwards, show the same text silently - do not
+    speak it yourself and do not add anything to it.
 
     Put only your own reply in `text`, never the user's words.
 
@@ -772,13 +773,14 @@ async def receive_text(
         return (
             "Miss Minutes said only the first part - your reply was "
             "too long. Keep every future reply to ONE short sentence. "
-            "Do not resend the rest, and do not say anything else "
-            "now. Wait for the user."
+            "Do not resend the rest or add anything now. Wait for "
+            "the user."
         )
 
     return (
-        "Miss Minutes has finished saying your reply aloud. Do not "
-        "repeat it or add anything. Wait for the user to speak."
+        "Miss Minutes has finished saying your reply aloud. Show "
+        "the same text silently, add nothing, and wait for the user "
+        "to speak."
     )
 
 
