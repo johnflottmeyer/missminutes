@@ -349,6 +349,12 @@ shutdown_event = threading.Event()
 # SPEECH STATUS (FOR ECHO GUARD)
 # ==========================
 
+# reply_id of the last reply that has COMPLETELY finished playing
+# (every clip). The MCP server waits for this before answering AIPI,
+# so AIPI doesn't start listening again while she's still talking.
+last_finished_reply = None
+
+
 def write_speech_status(speaking):
     """
     Records whether audio is playing right now, plus (when it stops)
@@ -360,7 +366,8 @@ def write_speech_status(speaking):
 
     status = {
         "speaking": bool(speaking),
-        "updated_at": time.time()
+        "updated_at": time.time(),
+        "finished_reply": last_finished_reply
     }
 
     temp_path = SPEECH_STATUS_FILE + ".tmp"
@@ -973,8 +980,10 @@ def synth_worker():
         # show the whole wait, not just Piper's part of it.
         sent_at = None
 
+        reply_id = None
+
         if isinstance(text, tuple):
-            text, sent_at = text
+            text, sent_at, reply_id = text
 
 
         print(
@@ -1077,6 +1086,10 @@ def synth_worker():
                 )
 
 
+        # Marks the end of this reply for play_worker, which reports
+        # it once everything before it has actually been played.
+        play_queue.put(("REPLY_DONE", reply_id))
+
         audio_queue.task_done()
 
 
@@ -1088,6 +1101,7 @@ def play_worker():
     global current_speech_envelope
     global current_speech_envelope_window
     global audio_speaking
+    global last_finished_reply
 
 
     while True:
@@ -1100,6 +1114,16 @@ def play_worker():
             play_queue.task_done()
             break
 
+
+        if item[0] == "REPLY_DONE":
+
+            last_finished_reply = item[1]
+
+            write_speech_status(False)
+
+            play_queue.task_done()
+
+            continue
 
         sentence, wav_bytes, duration, envelope, envelope_window = item
 
@@ -1211,7 +1235,7 @@ play_thread.start()
 # ADD SPEECH
 # ==========================
 
-def queue_speech(text, sent_at=None):
+def queue_speech(text, sent_at=None, reply_id=None):
 
     if not text:
         return
@@ -1230,7 +1254,7 @@ def queue_speech(text, sent_at=None):
 
 
     audio_queue.put(
-        (text, sent_at)
+        (text, sent_at, reply_id)
     )
 
 
@@ -1305,6 +1329,7 @@ def load_speech_queue(dt):
             text = None
             emotion = None
             sent_at = None
+            reply_id = None
 
             try:
 
@@ -1317,6 +1342,7 @@ def load_speech_queue(dt):
                     text = parsed.get("text")
                     emotion = parsed.get("emotion")
                     sent_at = parsed.get("sent_at")
+                    reply_id = parsed.get("reply_id")
 
                 elif isinstance(parsed, str):
 
@@ -1338,7 +1364,8 @@ def load_speech_queue(dt):
 
                 queue_speech(
                     text,
-                    sent_at
+                    sent_at,
+                    reply_id
                 )
 
 

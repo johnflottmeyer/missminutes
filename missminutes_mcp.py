@@ -2,6 +2,8 @@ import os
 import re
 import json
 import time
+import uuid
+import asyncio
 import difflib
 import fcntl
 import logging
@@ -375,7 +377,7 @@ def _rotate_queue_file_if_needed() -> None:
         logger.error("Queue rotation check failed: %s", error)
 
 
-def _write_to_queue(text: str, emotion: str) -> bool:
+def _write_to_queue(text: str, emotion: str, reply_id: str = None) -> bool:
     """
     Append a {text, emotion} entry to the speech queue file.
     Returns True on success, False on failure. Never raises.
@@ -392,7 +394,8 @@ def _write_to_queue(text: str, emotion: str) -> bool:
         entry = {
             "text": text,
             "emotion": emotion,
-            "sent_at": time.time()
+            "sent_at": time.time(),
+            "reply_id": reply_id
         }
 
         with open(
@@ -449,8 +452,8 @@ DEFAULT_EMOTION = "neutral"
 #
 # Set either to 0 to disable that limit.
 
-MAX_SPEECH_SENTENCES = 2
-MAX_SPEECH_CHARS = 220
+MAX_SPEECH_SENTENCES = 1
+MAX_SPEECH_CHARS = 140
 
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
 
@@ -514,11 +517,60 @@ def _limit_length(text: str) -> str:
 
 
 # ==========================
+# WAIT UNTIL SHE'S DONE TALKING
+# ==========================
+# AIPI doesn't go back to listening until this tool call returns. So
+# instead of returning the moment the reply is queued, receive_text
+# waits until main.py reports that this exact reply has finished
+# playing (every clip), plus a short pause for the speaker to go
+# quiet. AIPI then can't hear her, because she's already done.
+#
+# WAIT_FOR_SPEECH_MAX: safety cap (seconds) - if the Pi is stuck or
+# main.py isn't running, return anyway so AIPI never hangs. Keep it
+# below AIPI's own tool timeout. 0 turns waiting off (old behavior).
+# AFTER_SPEECH_PAUSE: extra quiet time after her last word.
+
+WAIT_FOR_SPEECH_MAX = 20.0
+AFTER_SPEECH_PAUSE = 0.5
+
+
+def _finished_reply():
+
+    try:
+        with open(SPEECH_STATUS_FILE) as file:
+            return json.load(file).get("finished_reply")
+    except Exception:
+        return None
+
+
+async def _wait_until_spoken(reply_id: str) -> bool:
+    """
+    True once main.py has finished playing reply_id, False if
+    WAIT_FOR_SPEECH_MAX ran out first.
+    """
+
+    if WAIT_FOR_SPEECH_MAX <= 0:
+        return True
+
+    deadline = time.monotonic() + WAIT_FOR_SPEECH_MAX
+
+    while time.monotonic() < deadline:
+
+        if _finished_reply() == reply_id:
+            await asyncio.sleep(AFTER_SPEECH_PAUSE)
+            return True
+
+        await asyncio.sleep(0.1)
+
+    return False
+
+
+# ==========================
 # RECEIVE TEXT
 # ==========================
 
 @mcp.tool()
-def receive_text(
+async def receive_text(
     text: str,
     emotion: str = DEFAULT_EMOTION,
     heard: str = ""
@@ -528,10 +580,14 @@ def receive_text(
     Miss Minutes speaks it aloud. Every response you give must go
     through this tool - never answer without calling it.
 
-    Keep every reply SHORT: one or two short sentences, under about
-    30 words. It is spoken aloud by a small character, so be brief
-    and conversational - no lists, no long explanations. Anything
-    past two sentences is cut off and never spoken.
+    Keep every reply VERY SHORT: ONE short sentence, under 20 words.
+    Miss Minutes is a quick, snappy cartoon character - a quip, not a
+    speech. No lists, no explanations, no follow-up questions unless
+    asked. Anything past the first sentence is cut off and never
+    spoken.
+
+    This call returns only after Miss Minutes has finished saying the
+    reply aloud. Do not speak or repeat the reply yourself.
 
     Put only your own reply in `text`, never the user's words.
 
@@ -682,7 +738,9 @@ def receive_text(
     # ADD TO SPEECH QUEUE
     # ==========================
 
-    wrote_ok = _write_to_queue(clean_text, clean_emotion)
+    reply_id = uuid.uuid4().hex
+
+    wrote_ok = _write_to_queue(clean_text, clean_emotion, reply_id)
 
     if not wrote_ok:
 
@@ -697,19 +755,31 @@ def receive_text(
 
     logger.info("Queued text #%d for Miss Minutes display", new_id)
 
+    finished = await _wait_until_spoken(reply_id)
+
+    if not finished:
+        logger.warning(
+            "Text #%d not finished after %.0fs - returning anyway",
+            new_id,
+            WAIT_FOR_SPEECH_MAX
+        )
+
     if was_shortened:
 
         # Tells AIPI's model, mid-conversation, that it ran long -
         # it tends to self-correct on the next turn. The second
         # sentence stops it from "helpfully" sending the rest.
         return (
-            "Text received by Miss Minutes display, but it was too "
-            "long - only the first part was spoken. Keep future "
-            "replies to one or two short sentences. Do not resend "
-            "the rest."
+            "Miss Minutes said only the first part - your reply was "
+            "too long. Keep every future reply to ONE short sentence. "
+            "Do not resend the rest, and do not say anything else "
+            "now. Wait for the user."
         )
 
-    return "Text received by Miss Minutes display"
+    return (
+        "Miss Minutes has finished saying your reply aloud. Do not "
+        "repeat it or add anything. Wait for the user to speak."
+    )
 
 
 # ==========================
