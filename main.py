@@ -325,6 +325,17 @@ timing_font = pygame.font.Font(None, 18)
 
 TIMING_COLOR = (140, 140, 140)
 
+# Talk light: a colored dot so you know when to chime in.
+#   red   - she's talking (or about to) - wait
+#   green - she's done, AIPI should be listening - your turn
+#   gray  - quiet for LISTEN_WINDOW seconds; AIPI has probably ended
+#           the conversation, so wake it before talking
+TALK_RED = (220, 40, 40)
+TALK_GREEN = (40, 200, 70)
+TALK_GRAY = (90, 90, 90)
+TALK_LIGHT_RADIUS = 9
+LISTEN_WINDOW = 20.0
+
 timing_lock = threading.Lock()
 
 timing = {
@@ -1696,12 +1707,23 @@ def draw_timing():
 
     if speaking:
         status = "Speaking"
+        light = TALK_RED
     elif arrived and (not done or arrived > done):
         status = f"Getting voice {now - arrived:.1f}s"
-    elif done:
-        status = f"Waiting on AIPI {now - done:.0f}s"
+        light = TALK_RED
+    elif done and now - done < LISTEN_WINDOW:
+        status = f"Your turn {now - done:.0f}s"
+        light = TALK_GREEN
     else:
-        status = "Waiting on AIPI"
+        status = "Wake AIPI to talk"
+        light = TALK_GRAY
+
+    pygame.draw.circle(
+        canvas,
+        light,
+        (14 + TALK_LIGHT_RADIUS, 14 + TALK_LIGHT_RADIUS),
+        TALK_LIGHT_RADIUS
+    )
 
     lines = [status]
 
