@@ -33,6 +33,14 @@ CANVAS_WIDTH = 315
 CANVAS_HEIGHT = 500
 
 BLACK = (0, 0, 0)
+
+# Pepper's ghost: the glass shows the screen as a reflection, which
+# turns it upside down (and possibly backward). Flip the picture here
+# so her reflection comes out right side up. If text in the
+# reflection reads backward, set FLIP_HORIZONTAL = True too.
+# Both False = normal, for looking at the screen directly.
+FLIP_VERTICAL = True
+FLIP_HORIZONTAL = False
 WHITE = (255, 255, 255)
 
 BASE_DIR = os.path.dirname(
@@ -2108,8 +2116,18 @@ def draw_frame(dt):
     #        CANVAS_Y
     #    )
     #)
+    # Flip the small canvas (cheap) before scaling it up.
+    shown = canvas
+
+    if FLIP_VERTICAL or FLIP_HORIZONTAL:
+        shown = pygame.transform.flip(
+            canvas,
+            FLIP_HORIZONTAL,
+            FLIP_VERTICAL
+        )
+
     pygame.transform.scale(
-        canvas,
+        shown,
         (SCALED_WIDTH, SCALED_HEIGHT),
         scaled_canvas
     )
