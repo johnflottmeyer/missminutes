@@ -25,7 +25,7 @@ and only track state.
 Run it with the system Python (no extra packages needed):
     python3 aipi_serial.py
 start_missminutes.sh starts it automatically. Set AIPI_PORT to use a
-port other than /dev/ttyACM0.
+specific port; otherwise it finds AIPI on its own.
 """
 
 import os
@@ -33,13 +33,30 @@ import re
 import json
 import time
 import select
+import glob
 import fcntl
 import difflib
 import termios
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-PORT = os.environ.get("AIPI_PORT", "/dev/ttyACM0")
+# AIPI's port can change name (ttyACM0, ttyACM1...) when it's
+# replugged. Unless AIPI_PORT is set, find it each time by its
+# Espressif USB ID, falling back to any /dev/ttyACM*.
+PORT = os.environ.get("AIPI_PORT")
+
+
+def find_port():
+
+    if PORT:
+        return PORT
+
+    matches = sorted(glob.glob("/dev/serial/by-id/*Espressif*"))
+
+    if not matches:
+        matches = sorted(glob.glob("/dev/ttyACM*"))
+
+    return matches[0] if matches else None
 
 STATE_FILE = os.path.join(BASE_DIR, "aipi_state.json")
 
@@ -196,7 +213,12 @@ def open_port():
     as `stty -hupcl`, so opening or closing it doesn't reset AIPI.
     """
 
-    fd = os.open(PORT, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    port = find_port()
+
+    if not port:
+        raise OSError("AIPI not found")
+
+    fd = os.open(port, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
 
     attrs = termios.tcgetattr(fd)
 
@@ -273,7 +295,7 @@ def handle(line):
 
 def main():
 
-    print(f"Watching AIPI on {PORT}", flush=True)
+    print(f"Watching for AIPI on {PORT or 'any Espressif USB port'}", flush=True)
 
     while True:
 
@@ -287,7 +309,7 @@ def main():
             time.sleep(1)
             continue
 
-        print("AIPI connected", flush=True)
+        print(f"AIPI connected on {find_port()}", flush=True)
         state["connected"] = True
         save()
 
