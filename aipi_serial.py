@@ -66,8 +66,13 @@ SPEECH_QUEUE_FILE = os.path.join(BASE_DIR, "speech_queue.txt")
 SPEAK_FROM_SERIAL = os.environ.get("AIPI_SPEAK", "1") != "0"
 
 # Most sentences she'll say per AIPI reply; the rest are skipped so
-# she doesn't ramble. 0 = say everything.
+# she doesn't ramble. 0 = say everything. AIPI sends its reply in
+# pieces split at commas too ("Well," then "that sounds fun."), so a
+# piece only counts as a sentence when it ends in . ! or ?.
 MAX_SENTENCES_PER_TURN = 2
+
+# Also stop once a reply passes this many characters. 0 = no limit.
+MAX_CHARS_PER_TURN = 160
 
 # Echo check: if what AIPI heard mostly matches something she said in
 # the last ECHO_SECONDS, AIPI was hearing her - its reply to that is
@@ -110,7 +115,9 @@ state = {
 spoken_history = []
 
 # Per-reply bookkeeping, reset when AIPI goes back to listening.
-turn = {"sentences": 0, "echo": False}
+turn = {"sentences": 0, "chars": 0, "emotion": None, "echo": False}
+
+SENTENCE_END = re.compile(r"[.!?…][\"')\]]*$")
 
 
 def pick_emotion(text):
@@ -166,9 +173,18 @@ def is_echo(heard):
 
 def queue_for_miss_minutes(text):
 
+    # One expression per reply: a plain piece like "Well," keeps the
+    # reply's mood instead of flipping her back to neutral.
+    emotion = pick_emotion(text)
+
+    if emotion == "neutral" and turn["emotion"]:
+        emotion = turn["emotion"]
+    elif emotion != "neutral":
+        turn["emotion"] = emotion
+
     entry = {
         "text": text,
-        "emotion": pick_emotion(text),
+        "emotion": emotion,
         "sent_at": time.time(),
         "reply_id": None
     }
@@ -252,6 +268,8 @@ def handle(line):
         print(f"AIPI state: {match.group(1)} -> {match.group(2)}", flush=True)
         if match.group(2) in ("listening", "idle"):
             turn["sentences"] = 0
+            turn["chars"] = 0
+            turn["emotion"] = None
             turn["echo"] = False
         save()
         return
@@ -284,11 +302,17 @@ def handle(line):
             print("  (skipped - reply to an echo)", flush=True)
             return
 
-        if MAX_SENTENCES_PER_TURN and turn["sentences"] >= MAX_SENTENCES_PER_TURN:
+        if (
+            (MAX_SENTENCES_PER_TURN and turn["sentences"] >= MAX_SENTENCES_PER_TURN)
+            or (MAX_CHARS_PER_TURN and turn["chars"] >= MAX_CHARS_PER_TURN)
+        ):
             print("  (skipped - she's said enough this turn)", flush=True)
             return
 
-        turn["sentences"] += 1
+        if SENTENCE_END.search(state["said"]):
+            turn["sentences"] += 1
+
+        turn["chars"] += len(state["said"])
 
         queue_for_miss_minutes(state["said"])
 
