@@ -297,11 +297,17 @@ def main():
 
     print(f"Watching for AIPI on {PORT or 'any Espressif USB port'}", flush=True)
 
+    last_error = None
+
     while True:
 
         try:
             fd = open_port()
-        except OSError:
+        except (OSError, termios.error) as error:
+            # Say why, once, instead of failing silently.
+            if str(error) != last_error:
+                last_error = str(error)
+                print(f"Can't open AIPI yet: {error}", flush=True)
             if state["connected"]:
                 print("AIPI disconnected", flush=True)
             state["connected"] = False
@@ -309,6 +315,7 @@ def main():
             time.sleep(1)
             continue
 
+        last_error = None
         print(f"AIPI connected on {find_port()}", flush=True)
         state["connected"] = True
         save()
