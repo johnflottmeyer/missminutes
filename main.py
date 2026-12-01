@@ -832,7 +832,11 @@ def _synthesize_piper(text):
 
     try:
 
+        piper_start = time.monotonic()
+
         wav_bytes = piper_engine.synthesize(text)
+
+        piper_time = time.monotonic() - piper_start
 
     except Exception as error:
 
@@ -844,10 +848,22 @@ def _synthesize_piper(text):
 
         return _synthesize_pico2wave(text)
 
-    return _apply_sox(
+    sox_start = time.monotonic()
+
+    wav_bytes = _apply_sox(
         wav_bytes,
         PIPER_SOX_EFFECTS
     )
+
+    # Where the time goes, so slow speech can be traced to Piper
+    # itself or to the sox effects.
+    print(
+        f"SPLIT: piper {piper_time:.2f}s, "
+        f"sox {time.monotonic() - sox_start:.2f}s",
+        flush=True
+    )
+
+    return wav_bytes
 
 
 def _warm_up_piper():
