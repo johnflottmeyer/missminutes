@@ -83,6 +83,23 @@ ESPEAK_SPEED = 160
 # analysis, playback, lip-sync) is unchanged either way.
 TTS_ENGINE = "piper"
 
+# ==========================
+# WHOSE VOICE
+# ==========================
+# "aipi":  AIPI speaks out loud with its own (cloud) voice, and Miss
+#          Minutes just moves her mouth to it - no lag, no Piper.
+#          Needs AIPI plugged into the Pi's USB with aipi_serial.py
+#          running, and AIPI's volume turned up.
+# "piper": the Pi makes her voice with Piper (TTS_ENGINE) as before.
+#          Turn AIPI's volume to 0 for this one.
+VOICE_SOURCE = "aipi"
+
+# How fast AIPI talks, used to guess how long each phrase lasts so
+# her mouth moves for about the right time. If her mouth stops
+# before AIPI finishes a phrase, lower this; if it keeps moving
+# after, raise it.
+AIPI_CHARS_PER_SEC = 14.0
+
 PICO2WAVE_LANGUAGE = "en-US"
 
 # ==========================
@@ -1351,7 +1368,7 @@ def play_worker():
 # START AUDIO PIPELINE
 # ==========================
 
-if TTS_ENGINE == "piper":
+if TTS_ENGINE == "piper" and VOICE_SOURCE != "aipi":
 
     threading.Thread(
         target=_warm_up_piper,
@@ -1515,11 +1532,14 @@ def load_speech_queue(dt):
                         emotion
                     )
 
-                queue_speech(
-                    text,
-                    sent_at,
-                    reply_id
-                )
+                if VOICE_SOURCE == "aipi":
+                    aipi_voice_line(text)
+                else:
+                    queue_speech(
+                        text,
+                        sent_at,
+                        reply_id
+                    )
 
 
     except Exception as error:
@@ -1529,6 +1549,80 @@ def load_speech_queue(dt):
             error,
             flush=True
         )
+
+
+# ==========================
+# AIPI AS THE VOICE
+# ==========================
+# Each phrase AIPI starts saying (from aipi_serial.py) starts her
+# mouth right away, through the same speech state Piper playback
+# uses, but with no audio of her own - AIPI's speaker is the sound.
+
+aipi_voice_until = None
+
+
+def aipi_voice_line(text):
+
+    global current_speech_text
+    global current_speech_start_time
+    global current_speech_duration
+    global current_speech_envelope
+    global current_speech_envelope_window
+    global audio_speaking
+    global aipi_voice_until
+
+    now = time.monotonic()
+
+    duration = max(0.5, len(text) / AIPI_CHARS_PER_SEC)
+
+    with speech_state_lock:
+
+        current_speech_text = text
+        current_speech_start_time = now
+        current_speech_duration = duration
+        current_speech_envelope = None
+        current_speech_envelope_window = None
+        audio_speaking = True
+
+    aipi_voice_until = now + duration
+
+    log_speech("AIPI", text)
+
+
+def update_aipi_voice():
+    """
+    Ends her "speaking" state once the phrase's time is up, or as
+    soon as AIPI reports it has stopped talking.
+    """
+
+    global current_speech_text
+    global current_speech_start_time
+    global current_speech_duration
+    global audio_speaking
+    global aipi_voice_until
+
+    if aipi_voice_until is None:
+        return
+
+    aipi = read_aipi_state()
+
+    aipi_stopped = aipi is not None and aipi.get("state") != "speaking"
+
+    if time.monotonic() < aipi_voice_until and not aipi_stopped:
+        return
+
+    with speech_state_lock:
+
+        audio_speaking = False
+        current_speech_text = ""
+        current_speech_start_time = None
+        current_speech_duration = None
+
+    aipi_voice_until = None
+
+    with timing_lock:
+        timing["reply_done"] = time.time()
+        timing["aipi_talk_until"] = None
 
 
 # ==========================
@@ -1560,8 +1654,10 @@ def update_speech_animation():
         # its clock passes the clip length, which can be a moment
         # before aplay actually exits. Without this check it would
         # restart the same clip every frame in that gap.
+        # With AIPI as the voice, a new phrase can start while the
+        # last one is still animating - switch to it right away.
         if (
-            not speech_animator.speaking
+            (not speech_animator.speaking or VOICE_SOURCE == "aipi")
             and start_time != speech_animator.clip_start_time
         ):
 
@@ -1942,6 +2038,8 @@ def draw_frame(dt):
     # ==========================
     # SYNC SPEECH ANIMATION
     # ==========================
+
+    update_aipi_voice()
 
     update_speech_animation()
 

@@ -33,6 +33,7 @@ import re
 import json
 import time
 import select
+import ast
 import glob
 import fcntl
 import difflib
@@ -80,6 +81,36 @@ MAX_CHARS_PER_TURN = 160
 # heard words (0-1) that must match; 0 turns this off.
 ECHO_SECONDS = 45
 ECHO_THRESHOLD = 0.6
+
+def _main_py_setting(name, default):
+    """
+    Reads a simple setting (like VOICE_SOURCE) out of main.py without
+    running it, so both programs agree.
+    """
+
+    try:
+        tree = ast.parse(open(os.path.join(BASE_DIR, "main.py")).read())
+        for node in tree.body:
+            if (
+                isinstance(node, ast.Assign)
+                and getattr(node.targets[0], "id", None) == name
+            ):
+                return ast.literal_eval(node.value)
+    except Exception:
+        pass
+
+    return default
+
+
+# When AIPI is her voice (VOICE_SOURCE = "aipi" in main.py), AIPI says
+# every word anyway and can't hear itself, so her mouth follows every
+# phrase - no length limit and no echo skipping.
+AIPI_IS_VOICE = _main_py_setting("VOICE_SOURCE", "piper") == "aipi"
+
+if AIPI_IS_VOICE:
+    MAX_SENTENCES_PER_TURN = 0
+    MAX_CHARS_PER_TURN = 0
+    ECHO_THRESHOLD = 0
 
 # Words that pick her expression, checked in order; else neutral.
 EMOTION_WORDS = [
@@ -320,6 +351,11 @@ def handle(line):
 def main():
 
     print(f"Watching for AIPI on {PORT or 'any Espressif USB port'}", flush=True)
+    print(
+        "Voice: AIPI (her mouth follows AIPI)" if AIPI_IS_VOICE
+        else "Voice: Piper on the Pi",
+        flush=True
+    )
 
     last_error = None
 
