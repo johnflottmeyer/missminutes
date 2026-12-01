@@ -17,6 +17,11 @@ aipi_state.json then holds:
     updated_at  - refreshed every second, so a stale file means this
                   script isn't running
 
+It also makes Miss Minutes say AIPI's lines: every "<<" sentence is
+put in speech_queue.txt, the same queue the MCP server used, so the
+MCP tool and ngrok aren't needed. Set AIPI_SPEAK=0 to turn that off
+and only track state.
+
 Run it with the system Python (no extra packages needed):
     python3 aipi_serial.py
 start_missminutes.sh starts it automatically. Set AIPI_PORT to use a
@@ -28,6 +33,8 @@ import re
 import json
 import time
 import select
+import fcntl
+import difflib
 import termios
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +42,32 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PORT = os.environ.get("AIPI_PORT", "/dev/ttyACM0")
 
 STATE_FILE = os.path.join(BASE_DIR, "aipi_state.json")
+
+SPEECH_QUEUE_FILE = os.path.join(BASE_DIR, "speech_queue.txt")
+
+# Miss Minutes speaks AIPI's lines (see the top of this file).
+SPEAK_FROM_SERIAL = os.environ.get("AIPI_SPEAK", "1") != "0"
+
+# Most sentences she'll say per AIPI reply; the rest are skipped so
+# she doesn't ramble. 0 = say everything.
+MAX_SENTENCES_PER_TURN = 2
+
+# Echo check: if what AIPI heard mostly matches something she said in
+# the last ECHO_SECONDS, AIPI was hearing her - its reply to that is
+# not spoken, which breaks the loop. ECHO_THRESHOLD is the share of
+# heard words (0-1) that must match; 0 turns this off.
+ECHO_SECONDS = 45
+ECHO_THRESHOLD = 0.6
+
+# Words that pick her expression, checked in order; else neutral.
+EMOTION_WORDS = [
+    ("angry", ("hold on", "absolutely not", "don't you dare", "enough",
+               "how dare", "ugh")),
+    ("sad", ("sorry", "sad", "unfortunately", "afraid", "miss you",
+             "oh no", "shame")),
+    ("happy", ("!", "great", "love", "yay", "wonderful", "howdy",
+               "sugar", "glad", "fun", "peachy", "darlin")),
+]
 
 # Color codes ESP-IDF can wrap log lines in.
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -54,6 +87,95 @@ state = {
     "said_at": None,
     "updated_at": None,
 }
+
+
+# (time, text) of everything she was sent to say recently.
+spoken_history = []
+
+# Per-reply bookkeeping, reset when AIPI goes back to listening.
+turn = {"sentences": 0, "echo": False}
+
+
+def pick_emotion(text):
+
+    lower = text.lower()
+
+    for emotion, words in EMOTION_WORDS:
+        if any(word in lower for word in words):
+            return emotion
+
+    return "neutral"
+
+
+def words_of(text):
+
+    return re.findall(r"[a-z0-9']+", (text or "").lower())
+
+
+def is_echo(heard):
+
+    if ECHO_THRESHOLD <= 0:
+        return False
+
+    heard_words = words_of(heard)
+
+    # Too short to judge ("yes", "okay") - let it through.
+    if len(heard_words) < 3:
+        return False
+
+    cutoff = time.time() - ECHO_SECONDS
+
+    for when, line in spoken_history:
+
+        if when < cutoff:
+            continue
+
+        line_words = words_of(line)
+
+        if not line_words:
+            continue
+
+        line_set = set(line_words)
+
+        overlap = sum(1 for w in heard_words if w in line_set) / len(heard_words)
+
+        order = difflib.SequenceMatcher(None, heard_words, line_words).ratio()
+
+        if max(overlap, order) >= ECHO_THRESHOLD:
+            return True
+
+    return False
+
+
+def queue_for_miss_minutes(text):
+
+    entry = {
+        "text": text,
+        "emotion": pick_emotion(text),
+        "sent_at": time.time(),
+        "reply_id": None
+    }
+
+    try:
+        with open(SPEECH_QUEUE_FILE, "a") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            try:
+                file.write(json.dumps(entry) + "\n")
+                file.flush()
+            finally:
+                fcntl.flock(file, fcntl.LOCK_UN)
+    except Exception as error:
+        print(f"Speech queue write failed: {error}", flush=True)
+        return
+
+    now = time.time()
+
+    spoken_history.append((now, text))
+
+    while spoken_history and spoken_history[0][0] < now - ECHO_SECONDS:
+        spoken_history.pop(0)
+
+    print(f"Queued for Miss Minutes [{entry['emotion']}]: {text}", flush=True)
 
 
 def save():
@@ -106,6 +228,9 @@ def handle(line):
         state["state"] = match.group(2)
         state["state_since"] = now
         print(f"AIPI state: {match.group(1)} -> {match.group(2)}", flush=True)
+        if match.group(2) in ("listening", "idle"):
+            turn["sentences"] = 0
+            turn["echo"] = False
         save()
         return
 
@@ -115,6 +240,10 @@ def handle(line):
         state["heard"] = match.group(1).strip()
         state["heard_at"] = now
         print(f"AIPI heard: {state['heard']}", flush=True)
+        if SPEAK_FROM_SERIAL and is_echo(state["heard"]):
+            turn["echo"] = True
+            print("  ^ that was Miss Minutes' own voice - "
+                  "AIPI's reply won't be spoken", flush=True)
         save()
         return
 
@@ -125,6 +254,21 @@ def handle(line):
         state["said_at"] = now
         print(f"AIPI said: {state['said']}", flush=True)
         save()
+
+        if not SPEAK_FROM_SERIAL or not state["said"]:
+            return
+
+        if turn["echo"]:
+            print("  (skipped - reply to an echo)", flush=True)
+            return
+
+        if MAX_SENTENCES_PER_TURN and turn["sentences"] >= MAX_SENTENCES_PER_TURN:
+            print("  (skipped - she's said enough this turn)", flush=True)
+            return
+
+        turn["sentences"] += 1
+
+        queue_for_miss_minutes(state["said"])
 
 
 def main():
