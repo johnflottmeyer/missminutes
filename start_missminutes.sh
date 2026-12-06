@@ -55,52 +55,74 @@ echo ""
 
 
 # ============================================================
-# 1. START MCP SERVER
+# 1-2. MCP SERVER + NGROK (OFF)
 # ============================================================
+# Miss Minutes now gets AIPI's words over USB (aipi_serial.py feeds
+# speech_queue.txt itself), so the MCP server and its public ngrok
+# tunnel are no longer needed. The ngrok domain is now used by the
+# door attendant on another Pi, and two Pis can't share it.
+#
+# To bring them back, start this script with USE_MCP=1:
+#   USE_MCP=1 ./start_missminutes.sh
 
-if pgrep -f "missminutes_mcp.py" > /dev/null
+if [ "${USE_MCP:-0}" = "1" ]
 then
 
-    echo "[OK] MCP server already running"
+    # ============================================================
+    # 1. START MCP SERVER
+    # ============================================================
 
-else
-
-    echo "[START] MCP server on port $MCP_PORT"
-
-    cd "$PROJECT_DIR" || exit 1
-
-    if [ ! -x "$VENV_MCP/bin/python" ]
+    if pgrep -f "missminutes_mcp.py" > /dev/null
     then
-        echo "[ERROR] $VENV_MCP not found - see requirements-mcp.txt" \
-            "for the one-time venv setup"
-    else
-        nohup "$VENV_MCP/bin/python" \
-            missminutes_mcp.py \
-            > "$LOG_DIR/mcp.log" 2>&1 &
 
-        sleep 2
+        echo "[OK] MCP server already running"
+
+    else
+
+        echo "[START] MCP server on port $MCP_PORT"
+
+        cd "$PROJECT_DIR" || exit 1
+
+        if [ ! -x "$VENV_MCP/bin/python" ]
+        then
+            echo "[ERROR] $VENV_MCP not found - see requirements-mcp.txt" \
+                "for the one-time venv setup"
+        else
+            nohup "$VENV_MCP/bin/python" \
+                missminutes_mcp.py \
+                > "$LOG_DIR/mcp.log" 2>&1 &
+
+            sleep 2
+        fi
+
     fi
 
-fi
+
+    # ============================================================
+    # 2. START NGROK
+    # ============================================================
+
+    if pgrep -f "ngrok.*$MCP_PORT" > /dev/null
+    then
+
+        echo "[OK] ngrok already running"
+
+    else
+
+        echo "[START] ngrok for MCP port $MCP_PORT"
+
+        nohup ngrok http "$MCP_PORT" \
+            > "$LOG_DIR/ngrok.log" 2>&1 &
+
+        sleep 2
+
+    fi
 
 
-# ============================================================
-# 2. START NGROK
-# ============================================================
-
-if pgrep -f "ngrok.*$MCP_PORT" > /dev/null
-then
-
-    echo "[OK] ngrok already running"
 
 else
 
-    echo "[START] ngrok for MCP port $MCP_PORT"
-
-    nohup ngrok http "$MCP_PORT" \
-        > "$LOG_DIR/ngrok.log" 2>&1 &
-
-    sleep 2
+    echo "[OFF] MCP server and ngrok (set USE_MCP=1 to start them)"
 
 fi
 
@@ -171,7 +193,7 @@ echo "======================================"
 echo ""
 
 echo "Pygame display : :0 (xinit)"
-echo "MCP port       : $MCP_PORT"
+[ "${USE_MCP:-0}" = "1" ] && echo "MCP port       : $MCP_PORT"
 
 echo ""
 echo "Logs:"
